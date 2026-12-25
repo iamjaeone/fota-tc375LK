@@ -1,53 +1,57 @@
-# FOTA update solution for an automotive ECU
+# OTA update system for Infineon TC375
 
-Automotive Firmware OTA (FOTA) System for Infineon TC375 Lite Kit
+A bootloader that updates the application over CAN and goes back to the previous version when an update fails. Runs on the AURIX TC375 Lite Kit, with a Python update tool on a Raspberry Pi 4.
 
----
+Built in September and October 2025 as part of a team project at Hyundai AutoEver Embedded SW School. I wrote all the OTA code in a team of 6, including the CAN TP and UDS stack.
 
-### ✨ **Technical Skills & Accomplishments**
+## Flash layout
 
-*   **System Architecture & Safety-Critical Design:**
-    *   Designed a **Secure A/B Partitioning** scheme. This ensures the ECU can always recover from a failed or interrupted update by preserving the last known-good application.
-    *   Architected a custom **Boot Control Block (BCB)** system (in `/bootloader/Libraries/ota/bcb/`) to create a multi-layered safety net:
-        *   **Interrupted Update Recovery:** Uses `updateRequest` and `updateInProgress` flags to detect if a reset occurred *during* a flashing operation, triggering an immediate rollback to the last working firmware.
-        *   **Faulty Update Recovery:** Uses a `bootAttempt` counter with the **Watchdog Timer**. If a newly flashed application fails to boot successfully 3 times, the BCB automatically invalidates it and reverts to the previous, stable version.
+The linker scripts split program flash into three parts. Each application has its own linker script, and the new image is built for the slot that is not running.
 
-*   **Low-Level Embedded Programming (Infineon TC375):**
-    *   Engineered direct **Flash Programming** routines for erasing and writing firmware.
-    *   Configured the memory map using **Linker Scripts (.lsl)** to create the distinct A/B partitions.
+| Region | Start address |
+| --- | --- |
+| Bootloader (128 KB) | `0xA0000000` |
+| Application A | `0xA0020000` |
+| Application B | `0xA0300000` |
 
-*   **Automotive Communication Stack Implementation:**
-    *   Built a full communication stack from scratch: **CAN -> CAN-TP -> UDS**.
-    *   Implemented the **CAN Transport Protocol (CAN-TP)** to handle the transfer of large firmware files over the CAN bus.
-    *   Developed all necessary **UDS (Unified Diagnostic Services)** routines for the FOTA update sequence.
+## Update
 
-### 📂 **Project Structure & Core Libraries**
+1. The update tool requests a programming session. The running application records the request and resets into the bootloader.
+2. The tool erases the sectors the new image needs, then sends it in blocks.
+3. After the last block, the tool resets the ECU and the bootloader starts the new version.
 
-```
-fota/
-├── bootloader/       # 🛡️ ECU Bootloader Application
-│   └── Libraries/
-│       └── ota/      # ✨ Custom-built FOTA library
-│           ├── bcb/
-│           │   └── bcb.c       # Manages Boot Control Block (boot logic, rollback)
-│           ├── can/
-│           │   ├── can.c       # Low-level CAN driver configuration
-│           │   ├── cantp.c     # ISO-TP (CAN Transport Protocol) implementation
-│           │   └── uds.c       # UDS (Unified Diagnostic Services) implementation
-│           └── flash_programming/
-│               └── flash_programming.c # Direct flash memory access routines
-├── appA/ & appB/     # 🚗 Dual application slots for the A/B system
-└── tester/           # 🐍 Python client for orchestrating the FOTA update
-```
+| UDS service | Use |
+| --- | --- |
+| `0x10` Diagnostic Session Control | Enter the programming session |
+| `0x31` Routine Control | Erase flash |
+| `0x34` Request Download | Set the address and size |
+| `0x36` Transfer Data | Write a block |
+| `0x37` Request Transfer Exit | Finish a download |
+| `0x11` ECU Reset | Restart |
 
-### ⚙️ **The Secure Update & Rollback Process**
+## Rollback
 
-1.  **Prepare:** The Python client initiates a `Programming Session` via UDS on CAN.
-2.  **Erase & Flash:** The client commands the bootloader to erase the *inactive* partition, then streams the new firmware using the custom CAN-TP layer.
-3.  **Verify & Reboot:** The bootloader verifies the new firmware and reboots. If the new application fails to validate itself (by servicing the watchdog), the boot attempt counter in the BCB increases. After 3 failed attempts, the system automatically reverts to the old, stable version.
+The bootloader keeps its state in a Boot Control Block (BCB) in data flash.
 
-### 💻 **Core Technologies**
+- **Interrupted update:** if the ECU resets while an update is in progress, the bootloader starts the previous version.
+- **Update stalls:** after 15 seconds without a request, the bootloader starts the previous version.
+- **New version does not boot:** the bootloader turns on the watchdog before it jumps to the application. After three watchdog resets, it marks that slot as invalid and starts the other one, if that one is valid.
 
-*   **Embedded:** C, Infineon TC375, Direct Flash Programming, Watchdog Timers, Linker Scripts
-*   **Protocols:** CAN, CAN-TP (ISO 15765-2), UDS (ISO 14229)
-*   **Hardware:** Infineon TC375 Lite Kit, Raspberry Pi 4
+## Limits
+
+- The firmware image is not checked for integrity or authenticity. There is no signature or CRC over the whole image.
+- The bootloader does not fully block writes to the running slot. The image has to be built for the right one.
+- UDS Security Access (`0x27`) is not implemented.
+
+## Code
+
+| Path | Contents |
+| --- | --- |
+| `bootloader/Libraries/ota/bcb` | Boot Control Block, slot selection, rollback |
+| `bootloader/Libraries/ota/can` | CAN, CAN TP, UDS |
+| `bootloader/Libraries/ota/flash_programming` | Flash erase and write |
+| `appA`, `appB` | Example applications for each slot |
+| `tester` | Python update tool (SocketCAN, python-can, can-isotp, udsoncan) |
+| `abswap(bkp)` | Earlier version that used the TC375 hardware SOTA swap |
+
+An engineer at Infineon Technologies AG asked for feedback on AURIX boot and flash architecture. The discussion is in [issue #1](https://github.com/iamjaeone/fota-tc375LK/issues/1).
