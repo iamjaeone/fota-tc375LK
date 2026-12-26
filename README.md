@@ -54,4 +54,4 @@ The bootloader keeps its state in a Boot Control Block (BCB) in data flash.
 | `tester` | Python update tool (SocketCAN, python-can, can-isotp, udsoncan) |
 | `abswap(bkp)` | Earlier version that used the TC375 hardware SOTA swap |
 
-An engineer at Infineon Technologies AG asked for feedback on AURIX boot and flash architecture. The discussion is in [issue #1](https://github.com/iamjaeone/fota-tc375LK/issues/1).
+Infineon reached out with positive feedback on the level of integration and asked about a TC4x port ([GitHub issue #1](https://github.com/iamjaeone/fota-tc375LK/issues/1)).
